@@ -1,22 +1,25 @@
 // Hobbyshelf server: serves the pages in ../frontEnd and a JSON API under /api.
-// Run with: node server/server.js   (then open http://localhost:3000)
+// Run from the BookCase folder with: node server/server.js   (then open http://localhost:3000)
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const { users, books } = require('../db/database.js');
+const { readBooks } = require('./vision');
+const { verifyAll, mergeBooks } = require('./catalog');
 
 const PORT = process.env.PORT || 3000;
 const PUBLIC_DIR = path.join(__dirname, '..', 'frontEnd');
 const ROOT_DIR = path.join(__dirname, '..');
-const MAX_BODY = 10 * 1024 * 1024; // room for photo covers sent as data URLs
+const MAX_BODY = 20 * 1024 * 1024; // room for several photos sent as data URLs
 
-const MIME = { 
-  '.html': 'text/html; charset=utf-8', 
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
-  '.png': 'image/png', 
-  '.jpg': 'image/jpeg', 
-  '.svg': 'image/svg+xml' };
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.svg': 'image/svg+xml'
+};
 
 function send(res, status, body) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -68,6 +71,25 @@ async function handleApi(req, res, url) {
 
   const user = currentUser(req);
   if (!user) return send(res, 401, { error: 'Log in first' });
+
+  // POST /api/scan  { kind: 'cover' | 'shelf', images: [dataUrl, ...] }
+  // Reads each photo with the local model, then checks the titles against the catalog.
+  if (req.method === 'POST' && url.pathname === '/api/scan') {
+    const body = await readBody(req);
+    const images = (Array.isArray(body.images) ? body.images : [])
+      .filter((s) => typeof s === 'string')
+      .slice(0, 6);
+    if (images.length === 0) return send(res, 400, { error: 'No photo received' });
+
+    const kind = body.kind === 'cover' ? 'cover' : 'shelf';
+    const found = [];
+    for (const image of images) {
+      found.push(...await readBooks(image, kind));
+    }
+    const unique = mergeBooks(found, kind === 'cover' ? 1 : 60);
+    const verified = await verifyAll(unique);
+    return send(res, 200, { type: kind, books: verified });
+  }
 
   // GET /api/books  and  POST /api/books
   if (url.pathname === '/api/books') {

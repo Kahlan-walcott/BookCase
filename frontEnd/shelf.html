@@ -38,7 +38,7 @@
 .panel-actions { display: flex; gap: 10px; margin-top: 18px; flex-wrap: wrap; }
 .status { min-height: 1.4em; color: var(--muted); font-size: 0.9rem; margin: 10px 0 0; }
 
-/* Review list for books found in a shelf photo */
+/* Review list for books found in a photo */
 .review-row { display: grid; grid-template-columns: auto 1fr 1fr; gap: 8px; align-items: center; margin-bottom: 8px; }
 .review-row input[type="text"] {
   width: 100%;
@@ -271,128 +271,8 @@
   }
   renderHeader();
 
-  /* ---------- Free photo reading (runs in the browser) ---------- */
-  // Tesseract.js: free, open-source OCR. Open Library: free book catalog, no key needed.
-  const OCR_SCRIPT = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
-  let ocrWorkerPromise = null;
-
-  function loadScript(src) {
-    return new Promise((resolve, reject) => {
-      if (window.Tesseract) return resolve();
-      const script = document.createElement('script');
-      script.src = src;
-      script.onload = resolve;
-      script.onerror = () => reject(new Error('Could not load the photo reader. Check your internet connection.'));
-      document.head.append(script);
-    });
-  }
-
-  function getOcrWorker() {
-    if (!ocrWorkerPromise) {
-      ocrWorkerPromise = loadScript(OCR_SCRIPT)
-        .then(() => Tesseract.createWorker('eng'))
-        .catch((err) => {
-          ocrWorkerPromise = null; // allow a retry next time
-          throw err;
-        });
-    }
-    return ocrWorkerPromise;
-  }
-
-  // Returns the text lines OCR found, each with a confidence score from 0 to 100.
-  async function readLines(image) {
-    const worker = await getOcrWorker();
-    const { data } = await worker.recognize(image);
-    if (Array.isArray(data.lines) && data.lines.length) {
-      return data.lines.map((line) => ({ text: line.text, confidence: line.confidence }));
-    }
-    return data.text.split('\n').map((text) => ({ text, confidence: 70 }));
-  }
-
-  // Keeps lines that look like real words: confident, with enough letters, no duplicates.
-  function usableLines(lines) {
-    const seen = new Set();
-    return lines
-      .map((line) => ({
-        text: line.text.replace(/[|_~]+/g, ' ').replace(/\s+/g, ' ').trim(),
-        confidence: line.confidence ?? 70
-      }))
-      .filter((line) => line.confidence >= 50 && (line.text.match(/[A-Za-z]/g) || []).length >= 4)
-      .sort((a, b) => b.confidence - a.confidence)
-      .filter((line) => {
-        const key = line.text.toLowerCase();
-        if (seen.has(key)) return false;
-        seen.add(key);
-        return true;
-      })
-      .map((line) => line.text);
-  }
-
-  // Share of the title's words (ignoring short words) that appear in the query text.
-  function titleMatchScore(query, title) {
-    const words = (text) => (text.toLowerCase().match(/[a-z0-9]+/g) || []).filter((w) => w.length >= 3);
-    const titleWords = words(title);
-    if (titleWords.length === 0) return 0;
-    const queryWords = new Set(words(query));
-    const found = titleWords.filter((w) => queryWords.has(w)).length;
-    return found / titleWords.length;
-  }
-
-  // Searches Open Library for a book matching the text. Returns null if nothing matches well.
-  async function lookupBook(query) {
-    try {
-      const params = new URLSearchParams({ q: query, limit: '5', fields: 'title,author_name,isbn' });
-      const res = await fetch('https://openlibrary.org/search.json?' + params);
-      if (!res.ok) return null;
-      const data = await res.json();
-
-      const best = (data.docs || [])
-        .map((doc) => ({ doc, score: titleMatchScore(query, doc.title || '') }))
-        .sort((a, b) => b.score - a.score)[0];
-      if (!best || best.score < 0.6) return null;
-
-      const isbns = best.doc.isbn || [];
-      return {
-        title: best.doc.title,
-        author: best.doc.author_name?.[0] || '',
-        isbn: isbns.find((i) => i.length === 13) || isbns[0] || '',
-        matched: true
-      };
-    } catch (err) {
-      console.warn('Catalog lookup failed', err);
-      return null;
-    }
-  }
-
-  // One cover photo: read the text, look up the best catalog match.
-  // If nothing matches, the most confident line is used as the title and the user can correct it.
-  async function readCover(image) {
-    const lines = usableLines(await readLines(image));
-    if (lines.length === 0) return {};
-    const match = await lookupBook(lines.slice(0, 4).join(' '));
-    if (match) return match;
-    return { title: lines[0], author: '', isbn: '', matched: false };
-  }
-
-  // A shelf photo: every readable line becomes a candidate book.
-  // Lines that match the catalog are checked by default; the rest are left for the user to decide.
-  async function readShelf(image, onStatus) {
-    const candidates = usableLines(await readLines(image)).slice(0, 15);
-    const results = [];
-    const seen = new Set();
-
-    for (let i = 0; i < candidates.length; i++) {
-      onStatus(`Checking ${i + 1} of ${candidates.length} possible books…`);
-      const match = await lookupBook(candidates[i]);
-      const book = match || { title: candidates[i], author: '', isbn: '', matched: false };
-      const key = book.title.toLowerCase();
-      if (!seen.has(key)) {
-        seen.add(key);
-        results.push(book);
-      }
-    }
-    return results;
-  }
+  /* ---------- Photos ---------- */
+  const SHELF_STRIPS = 3; // a shelf photo is cut into this many vertical strips before reading
 
   // Shrinks a photo so it reads quickly and uploads stay small. Returns a JPEG data URL.
   function resizeImage(file, maxSide) {
@@ -406,13 +286,37 @@
         canvas.height = Math.round(img.height * scale);
         canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
         URL.revokeObjectURL(url);
-        resolve(canvas.toDataURL('image/jpeg', 0.85));
+        resolve(canvas.toDataURL('image/jpeg', 0.9));
       };
       img.onerror = () => {
         URL.revokeObjectURL(url);
         reject(new Error('That file is not an image this browser can read.'));
       };
       img.src = url;
+    });
+  }
+
+  // Cuts a shelf photo into overlapping vertical strips, so spines near the edges are not cut in half.
+  function sliceIntoStrips(dataUrl, count) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => {
+        const stripWidth = img.width / count;
+        const pad = stripWidth * 0.1;
+        const strips = [];
+        for (let i = 0; i < count; i++) {
+          const x = Math.max(0, Math.floor(i * stripWidth - pad));
+          const right = Math.min(img.width, Math.ceil((i + 1) * stripWidth + pad));
+          const canvas = document.createElement('canvas');
+          canvas.width = right - x;
+          canvas.height = img.height;
+          canvas.getContext('2d').drawImage(img, x, 0, canvas.width, img.height, 0, 0, canvas.width, img.height);
+          strips.push(canvas.toDataURL('image/jpeg', 0.9));
+        }
+        resolve(strips);
+      };
+      img.onerror = () => reject(new Error('Could not read that photo.'));
+      img.src = dataUrl;
     });
   }
 
@@ -456,7 +360,7 @@
   function initShelf() {
     let books = [];
     let loaded = false;
-    let review = [];                      // books found in a shelf photo, awaiting confirmation
+    let review = [];                      // books found in a photo, awaiting confirmation
     const pending = new Set();            // ids of books still saving or looking up a cover
 
     /* Rendering */
@@ -574,11 +478,12 @@
 
         if (kind === 'cover') {
           setStatus('Reading the cover…');
-          const found = await readCover(photo);
+          const { books: found } = await api('POST', '/api/scan', { kind: 'cover', images: [photo] });
+          const first = found[0] || {};
           const item = {
-            title: typed.title || found.title || '',
-            author: typed.author || found.author || '',
-            isbn: typed.isbn || found.isbn || '',
+            title: typed.title || first.title || '',
+            author: typed.author || first.author || '',
+            isbn: typed.isbn || first.isbn || '',
             cover: photo
           };
           if (!item.title) return alert('We could not read a title from that photo. Type one in and try again.');
@@ -586,8 +491,9 @@
           return addBooks([item]);
         }
 
-        setStatus('Reading the shelf…');
-        const found = await readShelf(photo, setStatus);
+        setStatus(`Reading the shelf in ${SHELF_STRIPS} parts. This can take a few minutes on your computer…`);
+        const strips = await sliceIntoStrips(photo, SHELF_STRIPS);
+        const { books: found } = await api('POST', '/api/scan', { kind: 'shelf', images: strips });
         if (found.length === 0) {
           return alert('We could not read any books in that photo. Try a closer, straighter picture, or type the titles.');
         }
@@ -608,7 +514,7 @@
       $('#review').classList.remove('hidden');
       const matched = found.filter((b) => b.matched).length;
       $('#review-hint').textContent =
-        `${matched} matched a book in the catalog and are checked. Unchecked lines may be shelf labels or noise. Fix any titles before adding.`;
+        `${matched} matched a book in the catalog and are checked. The others were read from the photo but not found in the catalog. Check their spelling before adding them.`;
       renderReview();
     }
 
