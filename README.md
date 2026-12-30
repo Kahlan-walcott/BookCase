@@ -97,7 +97,7 @@ All routes except `/api/login` require the `X-User-Id` header, which the browser
 | `DELETE /api/books/:id` | Remove a book |
 | `POST /api/scan` | Read books from one or more photos (`{ kind, images }`) |
 
-## Limitations
+## Limitations 
 
 - **Login is a placeholder.** Any email logs in with no password check, and the user ID is sent in a header. Do not put this online until real sessions and password checks are added.
 - **Photos are stored in the database as text.** This works for a small personal site but should move to files before the app is shared widely.
