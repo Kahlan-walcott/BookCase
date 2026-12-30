@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { users, books } = require('../db/database.js');
 const { readBooks } = require('./vision');
+const { recommendBooks } = require('./recommend');
 const { verifyAll, mergeBooks } = require('./catalog');
 
 const PORT = process.env.PORT || 3000;
@@ -91,6 +92,15 @@ async function handleApi(req, res, url) {
     return send(res, 200, { type: kind, books: verified });
   }
 
+  // POST /api/recommend  { title, author }  -> up to 3 similar books, checked against the catalog
+  if (req.method === 'POST' && url.pathname === '/api/recommend') {
+    const body = await readBody(req);
+    const title = String(body.title || '').trim();
+    if (!title) return send(res, 400, { error: 'A title is required' });
+    const suggestions = await recommendBooks({ title, author: String(body.author || '').trim() });
+    return send(res, 200, { books: suggestions });
+  }
+
   // GET /api/books  and  POST /api/books
   if (url.pathname === '/api/books') {
     if (req.method === 'GET') return send(res, 200, books.listForUser(user.id));
@@ -108,13 +118,24 @@ async function handleApi(req, res, url) {
     }
   }
 
-  // PATCH /api/books/:id  { cover }   and   DELETE /api/books/:id
+  // PATCH /api/books/:id  { title?, author?, isbn?, cover? }   and   DELETE /api/books/:id
+  // PATCH changes only the fields it is sent, so a cover-only update still works.
   if (parts.length === 3 && parts[1] === 'books') {
     const id = Number(parts[2]);
     if (req.method === 'PATCH') {
       const body = await readBody(req);
-      const ok = books.setCover(user.id, id, typeof body.cover === 'string' ? body.cover : null);
-      return ok ? send(res, 200, { ok: true }) : send(res, 404, { error: 'Book not found' });
+      const fields = {};
+      if ('title' in body) {
+        const title = String(body.title || '').trim();
+        if (!title) return send(res, 400, { error: 'Title is required' });
+        fields.title = title;
+      }
+      if ('author' in body) fields.author = String(body.author || '').trim();
+      if ('isbn' in body) fields.isbn = String(body.isbn || '').trim();
+      if ('cover' in body) fields.cover = typeof body.cover === 'string' ? body.cover : null;
+
+      const updated = books.update(user.id, id, fields);
+      return updated ? send(res, 200, updated) : send(res, 404, { error: 'Book not found' });
     }
     if (req.method === 'DELETE') {
       return books.remove(user.id, id)

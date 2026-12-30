@@ -77,7 +77,10 @@
   overflow: hidden;
   box-shadow: 3px 3px 8px rgba(0, 0, 0, 0.3);
   background: #fff;
+  cursor: pointer;
+  transition: transform 0.15s ease;
 }
+.book:hover { transform: translateY(-3px); }
 .book img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .book .fallback {
   width: 100%;
@@ -108,8 +111,89 @@
   cursor: pointer;
   line-height: 1;
   opacity: 0.85;
+  z-index: 1;
 }
 .book .remove:hover { opacity: 1; }
+
+/* Book pop-up */
+.modal {
+  position: fixed;
+  inset: 0;
+  background: rgba(43, 33, 24, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  z-index: 20;
+}
+.modal-card {
+  position: relative;
+  width: 100%;
+  max-width: 480px;
+  max-height: 90vh;
+  overflow-y: auto;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 26px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.3);
+}
+.modal-close {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  border: 0;
+  background: none;
+  font-size: 1.6rem;
+  line-height: 1;
+  color: var(--muted);
+  cursor: pointer;
+}
+.modal-card h2 { margin: 0 30px 4px 0; font-size: 1.3rem; }
+.modal-card .hint { color: var(--muted); font-size: 0.9rem; margin: 0 0 14px; line-height: 1.5; }
+.modal-card label { display: block; }
+.modal-card input[type="text"] {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--ink);
+  margin-top: 4px;
+}
+.cover-edit { display: flex; gap: 14px; align-items: center; margin-top: 16px; flex-wrap: wrap; }
+.cover-edit .cover-preview {
+  width: 92px;
+  height: 138px;
+  border-radius: 4px;
+  box-shadow: 2px 2px 6px rgba(0, 0, 0, 0.25);
+  background: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 0.85rem;
+  text-align: center;
+  flex-shrink: 0;
+}
+.cover-edit .cover-preview img { width: 100%; height: 100%; object-fit: cover; }
+.cover-actions { display: flex; flex-direction: column; gap: 10px; }
+.modal-card .choice-list { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; }
+.modal-card .choice-list .btn { width: 100%; }
+
+.rec-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.rec-row:last-child { border-bottom: 0; }
+.rec-row strong { display: block; }
+.rec-row .hint { margin: 2px 0 0; font-size: 0.85rem; }
+.unmatched { font-size: 0.8rem; color: #9a5b2b; margin-top: 4px; }
 
 @media (max-width: 560px) {
   .form-grid { grid-template-columns: 1fr; }
@@ -117,6 +201,7 @@
   .shelf { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); }
   .slot { height: 190px; }
   .book { width: 92px; height: 138px; }
+  .cover-edit .cover-preview { width: 76px; height: 114px; }
 }
   </style>
 </head>
@@ -187,6 +272,14 @@
   <p class="empty-msg" id="empty-msg">Your shelf is empty. Add your first book to get started.</p>
   <div class="shelf" id="shelf"></div>
 </main>
+
+<!-- Book pop-up: choose to edit a book or get recommendations -->
+<div id="modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+  <div class="modal-card">
+    <button class="modal-close" id="modal-close" type="button" aria-label="Close">×</button>
+    <div id="modal-body"></div>
+  </div>
+</div>
 
 <script>
   /* ---------- Shared helpers ---------- */
@@ -271,7 +364,7 @@
   }
   renderHeader();
 
-  /* ---------- Photos ---------- */
+  /* ---------- Photos and covers ---------- */
   const SHELF_STRIPS = 3; // a shelf photo is cut into this many vertical strips before reading
 
   // Shrinks a photo so it reads quickly and uploads stay small. Returns a JPEG data URL.
@@ -404,6 +497,12 @@
         node.append(fallback);
       }
 
+      // Clicking the book opens its pop-up (unless it is still saving)
+      node.addEventListener('click', (event) => {
+        if (event.target.closest('.remove') || pending.has(book.id)) return;
+        openModal(book);
+      });
+
       const remove = el('button', 'remove', '×');
       remove.type = 'button';
       remove.disabled = pending.has(book.id);
@@ -419,6 +518,226 @@
       });
       node.append(remove);
       return node;
+    }
+
+    /* Book pop-up: choose Edit or Recommend */
+
+    const modal = $('#modal');
+    const modalBody = $('#modal-body');
+    let activeBook = null;
+
+    function openModal(book) {
+      activeBook = book;
+      modal.classList.remove('hidden');
+      showChoices();
+    }
+
+    function closeModal() {
+      modal.classList.add('hidden');
+      activeBook = null;
+      modalBody.replaceChildren();
+    }
+
+    function showChoices() {
+      const book = activeBook;
+      const edit = el('button', 'btn', 'Edit details or cover');
+      edit.type = 'button';
+      edit.addEventListener('click', () => showEdit(book));
+
+      const recommend = el('button', 'btn ghost', 'Get similar book recommendations');
+      recommend.type = 'button';
+      recommend.addEventListener('click', () => showRecommendations(book));
+
+      const choices = el('div', 'choice-list', null);
+      choices.append(edit, recommend);
+
+      modalBody.replaceChildren(
+        el('h2', '', book.title),
+        el('p', 'hint', book.author ? `by ${book.author}` : 'Author not set'),
+        el('p', 'hint', 'What would you like to do with this book?'),
+        choices
+      );
+    }
+
+    function labeled(text, input) {
+      const label = el('label', '', text);
+      label.append(input);
+      return label;
+    }
+
+    function textInput(value) {
+      const input = el('input');
+      input.type = 'text';
+      input.value = value;
+      return input;
+    }
+
+    function showEdit(book) {
+      // The draft holds changes until Save. Cover changes are only sent when the user makes one.
+      const draft = {
+        cover: book.cover || null,
+        coverChanged: false
+      };
+
+      const titleInput = textInput(book.title);
+      const authorInput = textInput(book.author || '');
+      const isbnInput = textInput(book.isbn || '');
+      isbnInput.inputMode = 'numeric';
+
+      const preview = el('div', 'cover-preview');
+      function drawPreview() {
+        preview.replaceChildren();
+        if (draft.cover) {
+          const img = el('img');
+          img.src = draft.cover;
+          img.alt = 'Cover preview';
+          preview.append(img);
+        } else {
+          preview.append(el('span', '', 'No cover'));
+        }
+      }
+      drawPreview();
+
+      const upload = el('input');
+      upload.type = 'file';
+      upload.accept = 'image/*';
+      upload.addEventListener('change', async () => {
+        const file = upload.files[0];
+        if (!file) return;
+        try {
+          draft.cover = await resizeImage(file, 800);
+          draft.coverChanged = true;
+          drawPreview();
+        } catch (err) {
+          alert(err.message);
+        }
+      });
+
+      const autoCover = el('button', 'btn ghost small', 'Find automatic cover');
+      autoCover.type = 'button';
+      autoCover.addEventListener('click', async () => {
+        autoCover.disabled = true;
+        autoCover.textContent = 'Searching…';
+        try {
+          const found = await findCover({
+            title: titleInput.value.trim(),
+            author: authorInput.value.trim(),
+            isbn: isbnInput.value.trim()
+          });
+          if (found) {
+            draft.cover = found;
+            draft.coverChanged = true;
+            drawPreview();
+          } else {
+            alert('No cover was found for these details. Try changing the title, author, or ISBN.');
+          }
+        } finally {
+          autoCover.disabled = false;
+          autoCover.textContent = 'Find automatic cover';
+        }
+      });
+
+      const coverRow = el('div', 'cover-edit');
+      const coverActions = el('div', 'cover-actions');
+      coverActions.append(labeled('Replace the cover with a photo', upload), autoCover);
+      coverRow.append(preview, coverActions);
+
+      const save = el('button', 'btn', 'Save changes');
+      save.type = 'button';
+      save.addEventListener('click', async () => {
+        const title = titleInput.value.trim();
+        if (!title) return alert('Title is required.');
+
+        const fields = {
+          title,
+          author: authorInput.value.trim(),
+          isbn: isbnInput.value.trim()
+        };
+        if (draft.coverChanged) fields.cover = draft.cover;
+
+        save.disabled = true;
+        try {
+          const updated = await api('PATCH', `/api/books/${book.id}`, fields);
+          Object.assign(book, updated);
+          render();
+          closeModal();
+        } catch (err) {
+          alert(err.message);
+          save.disabled = false;
+        }
+      });
+
+      const back = el('button', 'btn ghost', 'Back');
+      back.type = 'button';
+      back.addEventListener('click', showChoices);
+
+      const actions = el('div', 'panel-actions');
+      actions.append(save, back);
+
+      modalBody.replaceChildren(
+        el('h2', '', 'Edit book'),
+        el('p', 'hint', 'Change any details, then save.'),
+        labeled('Title', titleInput),
+        labeled('Author', authorInput),
+        labeled('ISBN', isbnInput),
+        coverRow,
+        actions
+      );
+    }
+
+    async function showRecommendations(book) {
+      const status = el('p', 'status', 'Finding books like this… this can take a minute on your computer.');
+      const list = el('div');
+      const back = el('button', 'btn ghost', 'Back');
+      back.type = 'button';
+      back.addEventListener('click', showChoices);
+
+      modalBody.replaceChildren(
+        el('h2', '', 'Similar books'),
+        el('p', 'hint', `Books like "${book.title}"`),
+        status,
+        list,
+        el('div', 'panel-actions', null)
+      );
+      modalBody.lastChild.append(back);
+
+      try {
+        const { books: suggestions } = await api('POST', '/api/recommend', {
+          title: book.title,
+          author: book.author || ''
+        });
+        status.remove();
+        if (suggestions.length === 0) {
+          list.append(el('p', 'hint', 'No recommendations were found. Try again later.'));
+        }
+        suggestions.forEach((suggestion) => list.append(recommendationRow(suggestion)));
+      } catch (err) {
+        status.textContent = err.message;
+      }
+    }
+
+    function recommendationRow(suggestion) {
+      const row = el('div', 'rec-row');
+      const info = el('div');
+      info.append(el('strong', '', suggestion.title), el('div', 'hint', suggestion.author || 'Author not known'));
+      if (!suggestion.matched) {
+        info.append(el('div', 'unmatched', 'Not found in the catalog. Check the spelling before adding.'));
+      }
+
+      const add = el('button', 'btn small', 'Add to shelf');
+      add.type = 'button';
+      add.addEventListener('click', () => {
+        add.disabled = true;
+        add.textContent = 'Added';
+        addBooks([{ title: suggestion.title, author: suggestion.author || '', isbn: suggestion.isbn || '' }]);
+      });
+
+      row.append(info, add);
+      return row;
+    }
+
+    function closeModalOnEscape(event) {
+      if (event.key === 'Escape' && !modal.classList.contains('hidden')) closeModal();
     }
 
     /* Add panel */
@@ -634,6 +953,9 @@
     $('#add-form').addEventListener('submit', submitForm);
     $('#review-add').addEventListener('click', confirmReview);
     $('#review-cancel').addEventListener('click', closeReview);
+    $('#modal-close').addEventListener('click', closeModal);
+    modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
+    document.addEventListener('keydown', closeModalOnEscape);
 
     /* Load the user's books */
     render();
