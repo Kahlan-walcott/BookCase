@@ -12,6 +12,20 @@
 .count { color: var(--muted); font-size: 0.95rem; }
 .empty-msg { text-align: center; color: var(--muted); margin: 18px 0 8px; line-height: 1.6; }
 
+/* Sorting controls */
+.toolbar { display: flex; gap: 14px 22px; flex-wrap: wrap; align-items: center; margin: 4px 0 12px; font-size: 0.95rem; color: var(--muted); }
+.toolbar label { display: flex; gap: 8px; align-items: center; margin: 0; }
+.toolbar select {
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+}
+.group-title { font-size: 1.05rem; color: var(--accent); margin: 22px 0 6px; font-weight: normal; }
+.group-title span { color: var(--muted); font-size: 0.9rem; }
+
 .add-panel {
   background: var(--card);
   border: 1px solid var(--line);
@@ -152,7 +166,7 @@
 .modal-card h2 { margin: 0 30px 4px 0; font-size: 1.3rem; }
 .modal-card .hint { color: var(--muted); font-size: 0.9rem; margin: 0 0 14px; line-height: 1.5; }
 .modal-card label { display: block; }
-.modal-card input[type="text"] {
+.modal-card input[type="text"], .modal-card select {
   width: 100%;
   padding: 10px 12px;
   border: 1px solid var(--line);
@@ -160,6 +174,7 @@
   background: #fff;
   color: var(--ink);
   margin-top: 4px;
+  font: inherit;
 }
 .cover-edit { display: flex; gap: 14px; align-items: center; margin-top: 16px; flex-wrap: wrap; }
 .cover-edit .cover-preview {
@@ -244,9 +259,13 @@
           <label for="b-author">Author</label>
           <input type="text" id="b-author">
         </div>
-        <div class="wide">
-          <label for="b-isbn">ISBN <span class="optional">(optional, helps find the right cover)</span></label>
+        <div>
+          <label for="b-isbn">ISBN <span class="optional">(optional)</span></label>
           <input type="text" id="b-isbn" inputmode="numeric">
+        </div>
+        <div>
+          <label for="b-category">Category <span class="optional">(optional)</span></label>
+          <select id="b-category"></select>
         </div>
       </div>
 
@@ -269,8 +288,13 @@
     </div>
   </div>
 
+  <div class="toolbar" aria-label="Sort and group books">
+    <label>Sort by <select id="sort-select"></select></label>
+    <label>Show <select id="group-select"></select></label>
+  </div>
+
   <p class="empty-msg" id="empty-msg">Your shelf is empty. Add your first book to get started.</p>
-  <div class="shelf" id="shelf"></div>
+  <div id="shelves"></div>
 </main>
 
 <!-- Book pop-up: choose to edit a book or get recommendations -->
@@ -290,6 +314,12 @@
     if (className) node.className = className;
     if (text !== undefined) node.textContent = text;
     return node;
+  }
+
+  function optionEl(value, label) {
+    const option = el('option', '', label);
+    option.value = value;
+    return option;
   }
 
   function link(text, href, className) {
@@ -363,6 +393,90 @@
     host.replaceChildren(header);
   }
   renderHeader();
+
+  /* ---------- Categories, sorting, and sections ---------- */
+  // Shared with the other hobbies later: any list of items with a title, author, and category can use these.
+  const CATEGORIES = ['Fiction', 'Mystery', 'Science Fiction', 'Fantasy', 'Romance',
+    'Non-fiction', 'Biography', 'History', 'Self-help', 'Other'];
+  const NO_CATEGORY = 'Uncategorized';
+  const NO_AUTHOR = 'Unknown author';
+
+  const SORT_OPTIONS = [
+    { value: 'added', label: 'Date added' },
+    { value: 'title', label: 'Title (A–Z)' },
+    { value: 'author', label: 'Author (last name)' },
+    { value: 'category', label: 'Category' }
+  ];
+  const GROUP_OPTIONS = [
+    { value: 'none', label: 'One shelf' },
+    { value: 'category', label: 'Sections by category' },
+    { value: 'author', label: 'Sections by author' }
+  ];
+
+  const viewPrefs = Object.assign({ sort: 'added', group: 'none' }, readJSON('hobbyshelf.view', {}));
+
+  function saveViewPrefs() {
+    try {
+      localStorage.setItem('hobbyshelf.view', JSON.stringify(viewPrefs));
+    } catch {
+      // Storage unavailable: the choice just isn't remembered.
+    }
+  }
+
+  // The last word of a name, so "J.R.R. Tolkien" sorts under "Tolkien".
+  function lastName(author) {
+    const parts = String(author || '').trim().split(/\s+/);
+    return (parts[parts.length - 1] || '').toLowerCase();
+  }
+
+  function compareText(a, b) {
+    return String(a).localeCompare(String(b), undefined, { sensitivity: 'base' });
+  }
+
+  // Books with no value for the sort field go last.
+  function sortBooks(list, mode) {
+    const copy = [...list];
+    if (mode === 'title') {
+      copy.sort((a, b) => compareText(a.title, b.title));
+    } else if (mode === 'author') {
+      copy.sort((a, b) => {
+        const ka = a.author ? lastName(a.author) : '\uffff';
+        const kb = b.author ? lastName(b.author) : '\uffff';
+        return compareText(ka, kb) || compareText(a.title, b.title);
+      });
+    } else if (mode === 'category') {
+      copy.sort((a, b) => {
+        const ka = a.category || '\uffff';
+        const kb = b.category || '\uffff';
+        return compareText(ka, kb) || compareText(a.title, b.title);
+      });
+    }
+    return copy; // 'added' keeps the order the books were saved in
+  }
+
+  // Splits a list into labelled sections. Keeps the order the books already have inside each section.
+  function groupBooks(list, mode) {
+    if (mode === 'none') return [{ label: null, books: list }];
+
+    const sections = new Map();
+    for (const book of list) {
+      const label = mode === 'category'
+        ? (book.category || NO_CATEGORY)
+        : (book.author || NO_AUTHOR);
+      if (!sections.has(label)) sections.set(label, []);
+      sections.get(label).push(book);
+    }
+
+    const groups = [...sections.entries()].map(([label, books]) => ({ label, books }));
+    groups.sort((a, b) => {
+      const placeLast = (g) => g.label === NO_CATEGORY || g.label === NO_AUTHOR;
+      if (placeLast(a) !== placeLast(b)) return placeLast(a) ? 1 : -1;
+      const ka = mode === 'author' ? lastName(a.label) : a.label;
+      const kb = mode === 'author' ? lastName(b.label) : b.label;
+      return compareText(ka, kb);
+    });
+    return groups;
+  }
 
   /* ---------- Photos and covers ---------- */
   const SHELF_STRIPS = 3; // a shelf photo is cut into this many vertical strips before reading
@@ -456,11 +570,20 @@
     let review = [];                      // books found in a photo, awaiting confirmation
     const pending = new Set();            // ids of books still saving or looking up a cover
 
+    /* Category choices (add form and edit pop-up) */
+
+    function fillCategoryChoices(select, current) {
+      select.replaceChildren(optionEl('', NO_CATEGORY));
+      CATEGORIES.forEach((name) => select.append(optionEl(name, name)));
+      select.value = current || '';
+    }
+    fillCategoryChoices($('#b-category'), '');
+
     /* Rendering */
 
     function render() {
-      const shelf = $('#shelf');
-      shelf.replaceChildren();
+      const shelves = $('#shelves');
+      shelves.replaceChildren();
       $('#empty-msg').classList.toggle('hidden', !loaded || books.length > 0);
       $('#count').textContent = !loaded ? 'Loading…'
         : books.length === 0 ? 'No books yet'
@@ -468,10 +591,24 @@
 
       if (!loaded) return;
       if (books.length === 0) {
-        for (let i = 0; i < 4; i++) shelf.append(makeSlot(null)); // empty boards
-      } else {
-        books.forEach((book) => shelf.append(makeSlot(makeBook(book))));
+        shelves.append(shelfRow(Array.from({ length: 4 }, () => makeSlot(null)))); // empty boards
+        return;
       }
+
+      const sorted = sortBooks(books, viewPrefs.sort);
+      groupBooks(sorted, viewPrefs.group).forEach((group) => {
+        if (group.label !== null) {
+          shelves.append(el('h3', 'group-title', group.label));
+          shelves.lastChild.append(el('span', '', `  ${group.books.length}`));
+        }
+        shelves.append(shelfRow(group.books.map((book) => makeSlot(makeBook(book)))));
+      });
+    }
+
+    function shelfRow(slots) {
+      const row = el('div', 'shelf');
+      slots.forEach((slot) => row.append(slot));
+      return row;
     }
 
     function makeSlot(content) {
@@ -482,7 +619,8 @@
 
     function makeBook(book) {
       const node = el('div', 'book');
-      node.title = book.author ? `${book.title} by ${book.author}` : book.title;
+      const details = [book.author, book.category].filter(Boolean).join(' · ');
+      node.title = details ? `${book.title} — ${details}` : book.title;
 
       if (book.cover) {
         const img = el('img');
@@ -520,6 +658,26 @@
       return node;
     }
 
+    /* Sorting controls */
+
+    const sortSelect = $('#sort-select');
+    const groupSelect = $('#group-select');
+    SORT_OPTIONS.forEach((o) => sortSelect.append(optionEl(o.value, o.label)));
+    GROUP_OPTIONS.forEach((o) => groupSelect.append(optionEl(o.value, o.label)));
+    sortSelect.value = viewPrefs.sort;
+    groupSelect.value = viewPrefs.group;
+
+    sortSelect.addEventListener('change', () => {
+      viewPrefs.sort = sortSelect.value;
+      saveViewPrefs();
+      render();
+    });
+    groupSelect.addEventListener('change', () => {
+      viewPrefs.group = groupSelect.value;
+      saveViewPrefs();
+      render();
+    });
+
     /* Book pop-up: choose Edit or Recommend */
 
     const modal = $('#modal');
@@ -548,13 +706,13 @@
       recommend.type = 'button';
       recommend.addEventListener('click', () => showRecommendations(book));
 
-      const choices = el('div', 'choice-list', null);
+      const choices = el('div', 'choice-list');
       choices.append(edit, recommend);
 
       modalBody.replaceChildren(
         el('h2', '', book.title),
         el('p', 'hint', book.author ? `by ${book.author}` : 'Author not set'),
-        el('p', 'hint', 'What would you like to do with this book?'),
+        el('p', 'hint', `Category: ${book.category || NO_CATEGORY}`),
         choices
       );
     }
@@ -583,6 +741,9 @@
       const authorInput = textInput(book.author || '');
       const isbnInput = textInput(book.isbn || '');
       isbnInput.inputMode = 'numeric';
+
+      const categorySelect = el('select');
+      fillCategoryChoices(categorySelect, book.category || '');
 
       const preview = el('div', 'cover-preview');
       function drawPreview() {
@@ -651,7 +812,8 @@
         const fields = {
           title,
           author: authorInput.value.trim(),
-          isbn: isbnInput.value.trim()
+          isbn: isbnInput.value.trim(),
+          category: categorySelect.value
         };
         if (draft.coverChanged) fields.cover = draft.cover;
 
@@ -680,6 +842,7 @@
         labeled('Title', titleInput),
         labeled('Author', authorInput),
         labeled('ISBN', isbnInput),
+        labeled('Category', categorySelect),
         coverRow,
         actions
       );
@@ -719,7 +882,8 @@
     function recommendationRow(suggestion) {
       const row = el('div', 'rec-row');
       const info = el('div');
-      info.append(el('strong', '', suggestion.title), el('div', 'hint', suggestion.author || 'Author not known'));
+      const byline = [suggestion.author || 'Author not known', suggestion.category].filter(Boolean).join(' · ');
+      info.append(el('strong', '', suggestion.title), el('div', 'hint', byline));
       if (!suggestion.matched) {
         info.append(el('div', 'unmatched', 'Not found in the catalog. Check the spelling before adding.'));
       }
@@ -729,7 +893,12 @@
       add.addEventListener('click', () => {
         add.disabled = true;
         add.textContent = 'Added';
-        addBooks([{ title: suggestion.title, author: suggestion.author || '', isbn: suggestion.isbn || '' }]);
+        addBooks([{
+          title: suggestion.title,
+          author: suggestion.author || '',
+          isbn: suggestion.isbn || '',
+          category: suggestion.category || ''
+        }]);
       });
 
       row.append(info, add);
@@ -773,12 +942,14 @@
     // No photo: the title is required and one book is added.
     // Cover photo: the book is read from the photo, and the photo becomes its cover.
     // Shelf photo: every book found is listed for review first.
+    // A category typed in the form wins; otherwise the catalog's category is used.
     async function submitForm(event) {
       event.preventDefault();
       const typed = {
         title: $('#b-title').value.trim(),
         author: $('#b-author').value.trim(),
-        isbn: $('#b-isbn').value.trim()
+        isbn: $('#b-isbn').value.trim(),
+        category: $('#b-category').value
       };
       const file = $('#b-photo').files[0];
 
@@ -803,6 +974,7 @@
             title: typed.title || first.title || '',
             author: typed.author || first.author || '',
             isbn: typed.isbn || first.isbn || '',
+            category: typed.category || first.category || '',
             cover: photo
           };
           if (!item.title) return alert('We could not read a title from that photo. Type one in and try again.');
@@ -888,7 +1060,12 @@
     async function confirmReview() {
       const items = review
         .filter((b) => b.keep && b.title.trim())
-        .map((b) => ({ title: b.title.trim(), author: b.author.trim(), isbn: b.isbn || '' }));
+        .map((b) => ({
+          title: b.title.trim(),
+          author: b.author.trim(),
+          isbn: b.isbn || '',
+          category: b.category || ''
+        }));
       closeReview();
       await addBooks(items);
     }
@@ -903,6 +1080,7 @@
         title: item.title,
         author: item.author || '',
         isbn: item.isbn || '',
+        category: item.category || '',
         cover: null
       }));
       books.push(...placeholders);
@@ -921,6 +1099,7 @@
           title: item.title,
           author: item.author || '',
           isbn: item.isbn || '',
+          category: item.category || '',
           cover: item.cover || null
         });
         books[books.indexOf(placeholder)] = saved;

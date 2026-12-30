@@ -27,7 +27,14 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS books_by_user ON books(user_id);
 `);
 
-const EDITABLE = ['title', 'author', 'isbn', 'cover'];
+// Adds the category column to databases created before sorting existed.
+const bookColumns = db.prepare('PRAGMA table_info(books)').all().map((c) => c.name);
+if (!bookColumns.includes('category')) {
+  db.exec("ALTER TABLE books ADD COLUMN category TEXT NOT NULL DEFAULT ''");
+}
+
+const COLUMNS = 'id, title, author, isbn, cover, category';
+const EDITABLE = ['title', 'author', 'isbn', 'cover', 'category'];
 
 const users = {
   // Creates the user if the email is new; otherwise returns the existing one.
@@ -43,21 +50,19 @@ const users = {
 const books = {
   listForUser(userId) {
     return db.prepare(
-      'SELECT id, title, author, isbn, cover FROM books WHERE user_id = ? ORDER BY created_at, id'
+      `SELECT ${COLUMNS} FROM books WHERE user_id = ? ORDER BY created_at, id`
     ).all(userId);
   },
-  add(userId, { title, author = '', isbn = '', cover = null }) {
+  add(userId, { title, author = '', isbn = '', cover = null, category = '' }) {
     const result = db.prepare(
-      'INSERT INTO books (user_id, title, author, isbn, cover) VALUES (?, ?, ?, ?, ?)'
-    ).run(userId, title, author, isbn, cover);
-    return db.prepare(
-      'SELECT id, title, author, isbn, cover FROM books WHERE id = ?'
-    ).get(result.lastInsertRowid);
+      'INSERT INTO books (user_id, title, author, isbn, cover, category) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run(userId, title, author, isbn, cover, category);
+    return db.prepare(`SELECT ${COLUMNS} FROM books WHERE id = ?`).get(result.lastInsertRowid);
   },
   // Changes only the fields given in `fields`. Returns the updated book, or null if it isn't this user's.
   update(userId, id, fields) {
     const current = db.prepare(
-      'SELECT id, title, author, isbn, cover FROM books WHERE id = ? AND user_id = ?'
+      `SELECT ${COLUMNS} FROM books WHERE id = ? AND user_id = ?`
     ).get(id, userId);
     if (!current) return null;
 
@@ -66,8 +71,8 @@ const books = {
       if (key in fields) next[key] = fields[key];
     }
     db.prepare(
-      'UPDATE books SET title = ?, author = ?, isbn = ?, cover = ? WHERE id = ? AND user_id = ?'
-    ).run(next.title, next.author, next.isbn, next.cover, id, userId);
+      'UPDATE books SET title = ?, author = ?, isbn = ?, cover = ?, category = ? WHERE id = ? AND user_id = ?'
+    ).run(next.title, next.author, next.isbn, next.cover, next.category, id, userId);
     return next;
   },
   remove(userId, id) {
