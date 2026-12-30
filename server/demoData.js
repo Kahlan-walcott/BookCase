@@ -6,16 +6,17 @@ const { db, users, books } = require('../db/database.js');
 
 const DEMO = { email: 'demo@hobbyshelf.test', name: 'Demo Reader' };
 
-// Real titles with real ISBNs, so Open Library covers show up on the shelf.
+// Real titles, so Open Library covers show up on the shelf. Categories show off the sorting.
 const SAMPLE_BOOKS = [
-  { title: 'The Hobbit', author: 'J.R.R. Tolkien', isbn: '9780547928227' },
-  { title: 'Pride and Prejudice', author: 'Jane Austen', isbn: '9780141439518' },
-  { title: 'To Kill a Mockingbird', author: 'Harper Lee', isbn: '9780061120084' },
-  { title: 'The Great Gatsby', author: 'F. Scott Fitzgerald', isbn: '9780743273565' },
-  { title: '1984', author: 'George Orwell', isbn: '9780451524935' },
-  { title: 'The Catcher in the Rye', author: 'J.D. Salinger', isbn: '9780316769488' },
-  { title: 'Dune', author: 'Frank Herbert', isbn: '9780441013593' },
-  { title: 'The Name of the Wind', author: 'Patrick Rothfuss', isbn: '9780756404741' }
+  { title: 'The Hobbit', author: 'J.R.R. Tolkien', isbn: '9780547928227', category: 'Fantasy' },
+  { title: 'Pride and Prejudice', author: 'Jane Austen', isbn: '9780141439518', category: 'Romance' },
+  { title: 'To Kill a Mockingbird', author: 'Harper Lee', isbn: '9780061120084', category: 'Fiction' },
+  { title: 'The Great Gatsby', author: 'F. Scott Fitzgerald', isbn: '9780743273565', category: 'Fiction' },
+  { title: '1984', author: 'George Orwell', isbn: '9780451524935', category: 'Science Fiction' },
+  { title: 'The Catcher in the Rye', author: 'J.D. Salinger', isbn: '9780316769488', category: 'Fiction' },
+  { title: 'Dune', author: 'Frank Herbert', isbn: '9780441013593', category: 'Science Fiction' },
+  { title: 'The Name of the Wind', author: 'Patrick Rothfuss', isbn: '9780756404741', category: 'Fantasy' },
+  { title: 'The Hound of the Baskervilles', author: 'Arthur Conan Doyle', isbn: '', category: 'Mystery' }
 ];
 
 const reset = process.argv.includes('--reset');

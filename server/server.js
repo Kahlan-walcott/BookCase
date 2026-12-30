@@ -58,6 +58,16 @@ function currentUser(req) {
   return Number.isInteger(id) && id > 0 ? users.find(id) : null;
 }
 
+// Reads the optional text fields a book can have, trimmed, and returns only the ones present in `body`.
+function bookFields(body) {
+  const fields = {};
+  if ('author' in body) fields.author = String(body.author || '').trim();
+  if ('isbn' in body) fields.isbn = String(body.isbn || '').trim();
+  if ('category' in body) fields.category = String(body.category || '').trim();
+  if ('cover' in body) fields.cover = typeof body.cover === 'string' ? body.cover : null;
+  return fields;
+}
+
 async function handleApi(req, res, url) {
   const parts = url.pathname.split('/').filter(Boolean); // ['api', ...]
 
@@ -101,38 +111,37 @@ async function handleApi(req, res, url) {
     return send(res, 200, { books: suggestions });
   }
 
-  // GET /api/books  and  POST /api/books
+  // GET /api/books  and  POST /api/books  { title, author?, isbn?, category?, cover? }
   if (url.pathname === '/api/books') {
     if (req.method === 'GET') return send(res, 200, books.listForUser(user.id));
     if (req.method === 'POST') {
       const body = await readBody(req);
       const title = String(body.title || '').trim();
       if (!title) return send(res, 400, { error: 'Title is required' });
+      const fields = bookFields(body);
       const book = books.add(user.id, {
         title,
-        author: String(body.author || '').trim(),
-        isbn: String(body.isbn || '').trim(),
-        cover: typeof body.cover === 'string' ? body.cover : null
+        author: fields.author || '',
+        isbn: fields.isbn || '',
+        category: fields.category || '',
+        cover: fields.cover ?? null
       });
       return send(res, 201, book);
     }
   }
 
-  // PATCH /api/books/:id  { title?, author?, isbn?, cover? }   and   DELETE /api/books/:id
+  // PATCH /api/books/:id  { title?, author?, isbn?, category?, cover? }   and   DELETE /api/books/:id
   // PATCH changes only the fields it is sent, so a cover-only update still works.
   if (parts.length === 3 && parts[1] === 'books') {
     const id = Number(parts[2]);
     if (req.method === 'PATCH') {
       const body = await readBody(req);
-      const fields = {};
+      const fields = bookFields(body);
       if ('title' in body) {
         const title = String(body.title || '').trim();
         if (!title) return send(res, 400, { error: 'Title is required' });
         fields.title = title;
       }
-      if ('author' in body) fields.author = String(body.author || '').trim();
-      if ('isbn' in body) fields.isbn = String(body.isbn || '').trim();
-      if ('cover' in body) fields.cover = typeof body.cover === 'string' ? body.cover : null;
 
       const updated = books.update(user.id, id, fields);
       return updated ? send(res, 200, updated) : send(res, 404, { error: 'Book not found' });
