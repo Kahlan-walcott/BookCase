@@ -1,4 +1,4 @@
-// Database layer: SQLite file at server/data/hobbyshelf.db (created on first run).
+// Database layer: SQLite file at db/data/hobbyshelf.db (created on first run).
 const fs = require('node:fs');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite'); // built into Node 22.5+
@@ -27,6 +27,8 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS books_by_user ON books(user_id);
 `);
 
+const EDITABLE = ['title', 'author', 'isbn', 'cover'];
+
 const users = {
   // Creates the user if the email is new; otherwise returns the existing one.
   upsert(email, name) {
@@ -52,9 +54,21 @@ const books = {
       'SELECT id, title, author, isbn, cover FROM books WHERE id = ?'
     ).get(result.lastInsertRowid);
   },
-  setCover(userId, id, cover) {
-    return db.prepare('UPDATE books SET cover = ? WHERE id = ? AND user_id = ?')
-      .run(cover, id, userId).changes > 0;
+  // Changes only the fields given in `fields`. Returns the updated book, or null if it isn't this user's.
+  update(userId, id, fields) {
+    const current = db.prepare(
+      'SELECT id, title, author, isbn, cover FROM books WHERE id = ? AND user_id = ?'
+    ).get(id, userId);
+    if (!current) return null;
+
+    const next = { ...current };
+    for (const key of EDITABLE) {
+      if (key in fields) next[key] = fields[key];
+    }
+    db.prepare(
+      'UPDATE books SET title = ?, author = ?, isbn = ?, cover = ? WHERE id = ? AND user_id = ?'
+    ).run(next.title, next.author, next.isbn, next.cover, id, userId);
+    return next;
   },
   remove(userId, id) {
     return db.prepare('DELETE FROM books WHERE id = ? AND user_id = ?')
